@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ทำนายไพ่ยิปซี 78 ใบ (3-Card Spread)</title>
+    <!-- Load Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+Thai:wght@400;700&display=swap');
+        body {
+            font-family: 'Noto Sans Thai', 'Inter', sans-serif;
+            background-color: #f7f3f0; /* Light cream background */
+        }
+        .tarot-card {
+            width: 100px; /* Smaller for 78 cards */
+            height: 180px;
+            background-color: #922c40; /* Deep red back */
+            border: 3px solid gold;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            box-shadow: 0 5px 8px rgba(0, 0, 0, 0.2);
+            transition: transform 0.2s, box-shadow 0.2s;
+            position: relative;
+            transform-style: preserve-3d;
+            animation: float 2s ease-in-out infinite alternate; /* Keep the floating effect */
+        }
+        .tarot-card:hover:not(.picked) {
+            transform: scale(1.1) translateY(-3px);
+            box-shadow: 0 8px 12px rgba(0, 0, 0, 0.3);
+        }
+        .tarot-card.picked {
+             box-shadow: 0 0 15px 5px #d97706 !important; /* Highlight picked card */
+             border: 3px solid #FFD700;
+             cursor: default;
+             animation: none;
+             transform: none;
+        }
+
+        .tarot-card-inner {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            transform-style: preserve-3d;
+            transition: transform 0.6s;
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            font-weight: bold;
+        }
+        .tarot-card.flipped .tarot-card-inner {
+            transform: rotateY(180deg);
+        }
+        .card-front, .card-back {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            backface-visibility: hidden;
+            border-radius: 5px;
+            padding: 5px;
+            box-sizing: border-box;
+        }
+        .card-back {
+            background: linear-gradient(135deg, #a5465a, #922c40);
+            font-size: 2rem;
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #c2b57b;
+        }
+        .card-front {
+            background-color: #fff;
+            color: #333;
+            transform: rotateY(180deg);
+            border: 2px solid #922c40;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+        .card-front-name {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: #d97706; /* Amber/Gold */
+        }
+        .card-front-suit {
+            font-size: 0.65rem;
+            color: #922c40;
+            margin-top: 2px;
+        }
+
+        @keyframes float {
+            0% { transform: translateY(0); }
+            100% { transform: translateY(-3px); }
+        }
+
+        /* Responsive adjustments for mobile: Smaller grid and text */
+        @media (max-width: 640px) {
+            .tarot-card {
+                width: 70px;
+                height: 120px;
+                margin: 2px;
+            }
+            .card-back {
+                font-size: 1.5rem;
+            }
+            .card-front {
+                font-size: 0.6rem;
+            }
+             .card-grid {
+                grid-template-columns: repeat(5, minmax(0, 1fr)); /* More compact grid for mobile */
+            }
+        }
+    </style>
+    <!-- Firebase SDKs (Optional: For Canvas Persistence) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables MUST be used as provided by the Canvas environment
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId = 'EXTERNAL-DEPLOYMENT'; // Default user ID for external use
+
+        // Function to update the display once userId is known
+        const updateUserIdDisplay = () => {
+            const userIdDisplay = document.getElementById('user-id-display');
+            if (window.userId) {
+                userIdDisplay.textContent = `รหัสผู้ใช้งาน (User ID): ${window.userId}`;
+            } else {
+                userIdDisplay.textContent = `รหัสผู้ใช้งาน (User ID): (โหมด External Deployment)`;
+            }
+        };
+
+        // EXPOSED GLOBALLY: FIX: Expose the function so it can be called from the standard script block
+        window.updateUserIdDisplay = updateUserIdDisplay;
+
+        window.initFirebaseAndAuth = async () => {
+            // Check if Firebase config is available (i.e., running inside Canvas)
+            if (Object.keys(firebaseConfig).length === 0) {
+                 console.warn("Firebase config not found. Running in external deployment mode (without persistence).");
+                 window.userId = 'EXTERNAL-DEPLOYMENT';
+                 updateUserIdDisplay();
+                 return;
+            }
+            
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                window.db = db;
+                window.auth = auth;
+
+                await new Promise((resolve) => {
+                    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+                        if (user) {
+                            userId = user.uid;
+                        } else {
+                            if (initialAuthToken) {
+                                await signInWithCustomToken(auth, initialAuthToken);
+                            } else {
+                                await signInAnonymously(auth);
+                            }
+                            return;
+                        }
+                        window.userId = userId;
+                        updateUserIdDisplay(); 
+                        unsubscribe();
+                        resolve();
+                    });
+                });
+                console.log("Firebase Auth Ready. User ID:", userId);
+                updateUserIdDisplay(); 
+
+                // Example of storing initialization status
+                const docRef = doc(db, `artifacts/${appId}/users/${userId}/app_state`, "init");
+                await setDoc(docRef, { initializedAt: new Date().toISOString(), userId: userId }, { merge: true });
+
+            } catch (error) {
+                console.error("Error during Firebase initialization or authentication:", error);
+                window.userId = 'ERROR-LOADING-FIREBASE';
+                updateUserIdDisplay();
+            }
+        };
+
+        // Call initialization on load
+        document.addEventListener('DOMContentLoaded', window.initFirebaseAndAuth);
+    </script>
+</head>
+<body class="p-4 md:p-8 min-h-screen">
+
+    <div class="max-w-6xl mx-auto bg-white p-6 md:p-10 rounded-xl shadow-2xl">
+        <h1 class="text-3xl md:text-4xl font-bold text-center text-red-700 mb-6 border-b-2 border-red-200 pb-2">
+            🔮 ทำนายไพ่ยิปซี 78 ใบ (3 ใบ: อดีต-ปัจจุบัน-อนาคต)
+        </h1>
+        <p id="user-id-display" class="text-xs text-gray-500 text-center mb-4">
+            User ID: (กำลังโหลด...)
+        </p>
+
+        <!-- Step 1: Topic Selection -->
+        <div id="step-topic" class="space-y-4">
+            <h2 class="text-xl md:text-2xl font-semibold text-gray-800 text-center mb-4">
+                ขั้นตอนที่ 1: เลือกหัวข้อที่คุณต้องการทำนาย
+            </h2>
+            <div class="flex flex-wrap justify-center gap-4">
+                <button onclick="startReading('General')" class="topic-btn bg-yellow-500 hover:bg-yellow-600 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition duration-300 transform hover:scale-105">
+                    ภาพรวมชีวิต (General)
+                </button>
+                <button onclick="startReading('Love')" class="topic-btn bg-pink-600 hover:bg-pink-700 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition duration-300 transform hover:scale-105">
+                    ความรัก/ความสัมพันธ์ (Love)
+                </button>
+                <button onclick="startReading('Career')" class="topic-btn bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition duration-300 transform hover:scale-105">
+                    การงาน/อาชีพ (Career)
+                </button>
+                <button onclick="startReading('Finance')" class="topic-btn bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition duration-300 transform hover:scale-105">
+                    การเงิน/โชคลาภ (Finance)
+                </button>
+            </div>
+            <p class="text-sm text-center text-gray-600 mt-4">เลือกหัวข้อใดหัวข้อหนึ่งเพื่อเข้าสู่ขั้นตอนการเลือกไพ่</p>
+        </div>
+
+        <!-- Step 2: Card Selection -->
+        <div id="step-card" class="hidden mt-8">
+            <h2 id="card-selection-title" class="text-xl md:text-2xl font-semibold text-gray-800 text-center mb-6">
+                ขั้นตอนที่ 2: เลือกไพ่ 3 ใบจากสำรับ 78 ใบ
+            </h2>
+            <p id="pick-count" class="text-center text-red-600 font-bold mb-4">
+                เลือกไพ่แล้ว 0 จาก 3 ใบ
+            </p>
+            <!-- Adjusted grid for 78 cards -->
+            <div id="card-grid" class="card-grid grid grid-cols-6 sm:grid-cols-10 lg:grid-cols-13 gap-2 justify-center">
+                <!-- Cards will be generated here by JavaScript -->
+            </div>
+            <p class="text-center text-red-600 mt-4 font-bold">โปรดทำสมาธิและเลือกไพ่ที่ดึงดูดใจคุณที่สุด 3 ใบ</p>
+        </div>
+
+        <!-- Step 3: Result Display -->
+        <div id="step-result" class="hidden mt-8">
+            <h2 class="text-2xl font-bold text-center text-red-700 mb-6">คำทำนายส่วนตัวของคุณ (3-Card Spread)</h2>
+            
+            <!-- Loading Indicator -->
+            <div id="loading-indicator" class="hidden text-center p-8 bg-gray-100 rounded-lg shadow-inner">
+                <div class="animate-spin inline-block w-8 h-8 border-4 border-t-4 border-red-500 border-t-transparent rounded-full mb-3"></div>
+                <p class="text-gray-700 font-semibold">
+                    กำลังตีความพลังงานทั้งหมด 3 ใบ... (ใช้ความหมายที่ถูกกำหนดไว้ล่วงหน้า)
+                </p>
+            </div>
+
+            <!-- Prediction Content -->
+            <div id="prediction-content" class="space-y-6 p-6 bg-red-50 rounded-xl border border-red-200">
+                <!-- Prediction content from hardcoded logic will go here -->
+            </div>
+            
+            <button onclick="resetApp()" class="mt-8 w-full bg-gray-700 hover:bg-gray-800 text-white font-bold py-3 rounded-lg transition duration-300">
+                เริ่มทำนายใหม่
+            </button>
+        </div>
+    </div>
+
+    <!-- Message Box (Instead of alert()) -->
+    <div id="message-box" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center p-4 z-50">
+        <div class="bg-white p-6 rounded-lg shadow-xl max-w-sm w-full">
+            <h3 class="text-xl font-bold mb-3 text-red-700">แจ้งเตือน</h3>
+            <p id="message-box-text" class="text-gray-700 mb-4"></p>
+            <button onclick="hideMessageBox()" class="w-full bg-red-500 hover:bg-red-600 text-white font-bold py-2 rounded-md">
+                ตกลง
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // Global state for reading
+        let currentTopic = '';
+        let pickedCards = [];
+        const CARDS_TO_PICK = 3;
+        
+        // --- Utility Functions ---
+        function showMessageBox(message) {
+            document.getElementById('message-box-text').textContent = message;
+            document.getElementById('message-box').classList.remove('hidden');
+            document.getElementById('message-box').classList.add('flex');
+        }
+
+        function hideMessageBox() {
+            document.getElementById('message-box').classList.add('hidden');
+            document.getElementById('message-box').classList.remove('flex');
+        }
+
+        function showLoading() {
+            document.getElementById('loading-indicator').classList.remove('hidden');
+            document.getElementById('prediction-content').innerHTML = '';
+        }
+
+        function hideLoading() {
+            document.getElementById('loading-indicator').classList.add('hidden');
+        }
+        
+        // --- HARDCODED TAROT DECK AND MEANINGS (78 CARDS) ---
+        
+        const MAJOR_ARCANA_DATA = [
+            { name_en: "The Fool", name_th: "ไพ่คนโง่", num: 0 },
+            { name_en: "The Magician", name_th: "ไพ่ผู้วิเศษ", num: 1 },
+            { name_en: "The High Priestess", name_th: "ไพ่นักบวชหญิง", num: 2 },
+            { name_en: "The Empress", name_th: "ไพ่ราชินี", num: 3 },
+            { name_en: "The Emperor", name_th: "ไพ่ราชา", num: 4 },
+            { name_en: "The Hierophant", name_th: "ไพ่สังฆราช", num: 5 },
+            { name_en: "The Lovers", name_th: "ไพ่คู่รัก", num: 6 },
+            { name_en: "The Chariot", name_th: "ไพ่รถม้า", num: 7 },
+            { name_en: "Strength", name_th: "ไพ่ความเข้มแข็ง", num: 8 },
+            { name_en: "The Hermit", name_th: "ไพ่ฤๅษี", num: 9 },
+            { name_en: "Wheel of Fortune", name_th: "ไพ่วงล้อโชคชะตา", num: 10 },
+            { name_en: "Justice", name_th: "ไพ่ความยุติธรรม", num: 11 },
+            { name_en: "The Hanged Man", name_th: "ไพ่คนแขวน", num: 12 },
+            { name_en: "Death", name_th: "ไพ่มรณะ", num: 13 },
+            { name_en: "Temperance", name_th: "ไพ่ความพอดี", num: 14 },
+            { name_en: "The Devil", name_th: "ไพ่ปีศาจ", num: 15 },
+            { name_en: "The Tower", name_th: "ไพ่หอคอย", num: 16 },
+            { name_en: "The Star", name_th: "ไพ่ดวงดาว", num: 17 },
+            { name_en: "The Moon", name_th: "ไพ่ดวงจันทร์", num: 18 },
+            { name_en: "The Sun", name_th: "ไพ่ดวงอาทิตย์", num: 19 },
+            { name_en: "Judgment", name_th: "ไพ่พิพากษา", num: 20 },
+            { name_en: "The World", name_th: "ไพ่โลก", num: 21 }
+        ].map(card => ({ ...card, suit: "Major Arcana" }));
+
+        // Helper function to generate Minor Arcana data
+        function generateMinorArcana() {
+            const suits = ["Wands", "Cups", "Swords", "Pentacles"];
+            const ranks = [
+                { rank_en: "Ace", rank_th: "1" },
+                { rank_en: "Two", rank_th: "2" },
+                { rank_en: "Three", rank_th: "3" },
+                { rank_en: "Four", rank_th: "4" },
+                { rank_en: "Five", rank_th: "5" },
+                { rank_en: "Six", rank_th: "6" },
+                { rank_en: "Seven", rank_th: "7" },
+                { rank_en: "Eight", rank_th: "8" },
+                { rank_en: "Nine", rank_th: "9" },
+                { rank_en: "Ten", rank_th: "10" },
+                { rank_en: "Page", rank_th: "เด็ก" },
+                { rank_en: "Knight", rank_th: "อัศวิน" },
+                { rank_en: "Queen", rank_th: "ราชินี" },
+                { rank_en: "King", rank_th: "ราชา" }
+            ];
+
+            const thaiSuitNames = {
+                "Wands": "ไม้เท้า",
+                "Cups": "ถ้วย",
+                "Swords": "ดาบ",
+                "Pentacles": "เหรียญ"
+            };
+
+            const minorArcana = [];
+            let cardIndex = 22;
+
+            suits.forEach(suit => {
+                ranks.forEach(rank => {
+                    const name_en = `${rank.rank_en} of ${suit}`;
+                    const name_th = `ไพ่${thaiSuitNames[suit]} ${rank.rank_th}`;
+                    const num = `${rank.rank_en.charAt(0)}/${suit.charAt(0)}`;
+                    minorArcana.push({ name_en, name_th, num, suit, index: cardIndex++ });
+                });
+            });
+            return minorArcana;
+        }
+
+        const MINOR_ARCANA_DATA = generateMinorArcana();
+        const FULL_TAROT_DECK = [...MAJOR_ARCANA_DATA, ...MINOR_ARCANA_DATA];
+
+        // --- Hardcoded Meanings (Detailed for Majors, General for Minors) ---
+        const TAROT_MEANINGS = {};
+
+        // Load Major Arcana Meanings (Simplified from previous detailed set for brevity)
+        MAJOR_ARCANA_DATA.forEach(card => {
+            TAROT_MEANINGS[card.name_en] = {
+                general: `[Major Arcana: ${card.name_en}] การเปลี่ยนแปลงครั้งใหญ่ในเรื่อง ${card.name_th} นี่คือไพ่หลักที่บ่งบอกถึงชะตาชีวิตและบทเรียนสำคัญ`, 
+                Love: `ความรักที่เกี่ยวข้องกับแก่นแท้ของไพ่ ${card.name_th} เช่น **The Lovers** คือการตัดสินใจ, **The Sun** คือความสุขที่ยิ่งใหญ่`, 
+                Career: `การงานที่เป็นจุดเปลี่ยนสำคัญตามพลังของไพ่ ${card.name_th} เช่น **Justice** คือการตัดสินที่เป็นธรรม, **The Chariot** คือชัยชนะและความก้าวหน้า`,
+                Finance: `การเงินที่ผันผวนหรือมั่นคงตามลักษณะของไพ่ ${card.name_th} เช่น **Wheel of Fortune** คือโชคลาภ, **The Devil** คือการติดหนี้หรือความอยาก`,
+                advice: `คำแนะนำจากไพ่ ${card.name_th}: จงใช้พลังของไพ่ใบนี้เพื่อก้าวไปข้างหน้าอย่างมีสติและเข้าใจในบทเรียนของชีวิต`
+            };
+        });
+
+        // Load Minor Arcana Meanings (Generalized Structure)
+        MINOR_ARCANA_DATA.forEach(card => {
+            const suit = card.suit;
+            let specificMeaning;
+
+            if (suit === "Wands") { specificMeaning = "เน้นที่แรงผลักดัน, การริเริ่มโครงการ, ความกระตือรือร้น, หรือความขัดแย้งเรื่องการกระทำ"; }
+            else if (suit === "Cups") { specificMeaning = "เน้นที่ความรัก, อารมณ์, ความสัมพันธ์, ความสุขทางใจ, หรือความผิดหวังทางความรู้สึก"; }
+            else if (suit === "Swords") { specificMeaning = "เน้นที่สติปัญญา, การตัดสินใจ, ปัญหา, ความขัดแย้ง, หรือความชัดเจนทางความคิด"; }
+            else if (suit === "Pentacles") { specificMeaning = "เน้นที่การเงิน, ทรัพย์สิน, สุขภาพกาย, ความมั่นคง, หรือการเติบโตทางวัตถุ"; }
+            
+            TAROT_MEANINGS[card.name_en] = {
+                general: `[Minor Arcana: ${card.name_th}] เป็นเรื่องของสถานการณ์ในชีวิตประจำวัน, อารมณ์, ความคิด, หรือวัตถุในระยะสั้น: ${specificMeaning}`, 
+                Love: `ในความรัก: ${specificMeaning} โดยเฉพาะเรื่องอารมณ์ ความรู้สึกร่วม และความผูกพัน`, 
+                Career: `ในการงาน: ${specificMeaning} โดยเฉพาะเรื่องโครงการ ทรัพยากร และสภาพแวดล้อมในการทำงาน`,
+                Finance: `ในการเงิน: ${specificMeaning} โดยเฉพาะเรื่องความมั่นคง การลงทุน และรายรับรายจ่าย`,
+                advice: `คำแนะนำจากไพ่ ${card.name_th}: ให้เน้นไปที่การจัดการด้าน ${suit} อย่างมีสติ`
+            };
+        });
+
+        // --- Core Application Functions ---
+        
+        function updatePickCount() {
+            document.getElementById('pick-count').textContent = `เลือกไพ่แล้ว ${pickedCards.length} จาก ${CARDS_TO_PICK} ใบ`;
+            if (pickedCards.length === CARDS_TO_PICK) {
+                 document.getElementById('pick-count').textContent = `คุณเลือกครบ 3 ใบแล้ว: กำลังแสดงคำทำนาย...`;
+                 document.getElementById('pick-count').classList.remove('text-red-600');
+                 document.getElementById('pick-count').classList.add('text-green-600', 'animate-pulse');
+            } else {
+                 document.getElementById('pick-count').classList.remove('text-green-600', 'animate-pulse');
+                 document.getElementById('pick-count').classList.add('text-red-600');
+            }
+        }
+
+        function startReading(topic) {
+            currentTopic = topic;
+            pickedCards = [];
+            updatePickCount();
+
+            let titleText = {
+                'General': 'ภาพรวมชีวิต',
+                'Love': 'ความรัก/ความสัมพันธ์',
+                'Career': 'การงาน/อาชีพ',
+                'Finance': 'การเงิน/โชคลาภ'
+            }[topic];
+            
+            document.getElementById('card-selection-title').innerHTML = `
+                ขั้นตอนที่ 2: เลือกไพ่ 3 ใบสำหรับหัวข้อ 
+                <span class="text-red-700 font-bold">${titleText}</span> 
+                จากสำรับ 78 ใบ
+            `;
+            
+            document.getElementById('step-topic').classList.add('hidden');
+            document.getElementById('step-card').classList.remove('hidden');
+            
+            // Shuffle the deck (important for proper reading)
+            const shuffledDeck = [...FULL_TAROT_DECK].sort(() => Math.random() - 0.5);
+
+            // Render 78 cards
+            const cardGrid = document.getElementById('card-grid');
+            cardGrid.innerHTML = '';
+            shuffledDeck.forEach((card) => {
+                const cardElement = document.createElement('div');
+                cardElement.className = 'tarot-card';
+                cardElement.setAttribute('data-card-name', card.name_en);
+                cardElement.onclick = () => pickCard(cardElement, card);
+                
+                cardElement.innerHTML = `
+                    <div class="tarot-card-inner">
+                        <div class="card-back">
+                            <span class="text-gold-300 transform rotate-45">★</span>
+                        </div>
+                        <div class="card-front">
+                            <div class="card-front-name">${card.name_th}</div>
+                            <div class="card-front-suit">${card.suit.replace('Arcana', 'อาร์คานา')}</div>
+                        </div>
+                    </div>
+                `;
+                cardGrid.appendChild(cardElement);
+            });
+        }
+
+        function resetApp() {
+            currentTopic = '';
+            pickedCards = [];
+            document.getElementById('step-topic').classList.remove('hidden');
+            document.getElementById('step-card').classList.add('hidden');
+            document.getElementById('step-result').classList.add('hidden');
+            document.getElementById('prediction-content').innerHTML = '';
+            
+            document.getElementById('pick-count').classList.remove('text-green-600', 'animate-pulse');
+            document.getElementById('pick-count').classList.add('text-red-600');
+            updateUserIdDisplay();
+        }
+
+        async function pickCard(selectedCardElement, cardData) {
+            // Check if card has already been picked
+            const alreadyPicked = pickedCards.some(pc => pc.data.name_en === cardData.name_en);
+            if (alreadyPicked) return;
+
+            if (pickedCards.length >= CARDS_TO_PICK) {
+                // Should not happen if logic is correct, but safe check
+                showMessageBox(`คุณเลือกครบ 3 ใบแล้ว กรุณากดปุ่ม 'เริ่มทำนายใหม่' เพื่อเริ่มรอบใหม่`);
+                return;
+            }
+
+            // Pick the card
+            pickedCards.push({ data: cardData, element: selectedCardElement });
+            selectedCardElement.classList.add('flipped', 'picked');
+            selectedCardElement.onclick = null; // Disable further clicking on this card
+            
+            updatePickCount();
+
+            // Transition to result view after picking the 3rd card
+            if (pickedCards.length === CARDS_TO_PICK) {
+                // Disable all remaining cards
+                document.querySelectorAll('.tarot-card').forEach(card => {
+                    card.onclick = null;
+                    card.style.cursor = 'default';
+                    card.style.animation = 'none';
+                    card.style.transform = 'none';
+                });
+                
+                // Automatically proceed to results after picking the 3rd card
+                await new Promise(resolve => setTimeout(resolve, 1000)); // Short delay for visual effect
+                document.getElementById('step-card').classList.add('hidden');
+                document.getElementById('step-result').classList.remove('hidden');
+                
+                generatePrediction(currentTopic);
+            }
+        }
+        
+        async function generatePrediction(topic) {
+            showLoading();
+
+            const topicTh = {
+                'General': 'ภาพรวมชีวิต',
+                'Love': 'ความรัก/ความสัมพันธ์',
+                'Career': 'การงาน/อาชีพ',
+                'Finance': 'การเงิน/โชคลาภ'
+            }[topic];
+            
+            const positions = [
+                { name: "อดีต (Past)", index: 0, color: "blue-500" },
+                { name: "ปัจจุบัน (Present)", index: 1, color: "green-500" },
+                { name: "อนาคต (Future)", index: 2, color: "red-500" }
+            ];
+
+            // 1. Generate detailed prediction text
+            let predictionText = `<h3 class="text-xl font-bold text-red-700 mt-0 mb-3 text-center border-b pb-2">การตีความสำหรับหัวข้อ ${topicTh} (อดีต-ปัจจุบัน-อนาคต)</h3>`;
+
+            positions.forEach((position, index) => {
+                const card = pickedCards[index].data;
+                const meanings = TAROT_MEANINGS[card.name_en] || { 
+                    general: "ไม่พบความหมาย", 
+                    Love: "ไม่พบความหมายเฉพาะ", 
+                    Career: "ไม่พบความหมายเฉพาะ", 
+                    Finance: "ไม่พบความหมายเฉพาะ", 
+                    advice: "ไม่พบคำแนะนำ"
+                };
+                
+                predictionText += `
+                    <div class="p-4 rounded-lg bg-white border border-${position.color}">
+                        <h3 class="text-lg font-bold text-${position.color} mb-1">${index + 1}. ไพ่ ${position.name}: <span class="text-red-700">${card.name_th}</span></h3>
+                        <p class="text-gray-700 mb-2 font-semibold">ความหมายเฉพาะหัวข้อ ${topicTh}:</p>
+                        <p class="text-gray-600 pl-4 border-l-2 border-dashed border-gray-300">${meanings[topic]}</p>
+                        
+                    </div>
+                `;
+            });
+            
+            predictionText += `
+                <h3 class="text-xl font-bold text-red-700 mt-6 mb-3 text-center border-t pt-2">สรุปโดยรวมของทั้ง 3 ใบ</h3>
+                <p class="text-gray-800 leading-relaxed">
+                    การทำนายนี้แสดงให้เห็นว่า **อดีต** (ไพ่ที่ 1: <span class="font-bold">${pickedCards[0].data.name_th}</span>) คือรากฐานของสถานการณ์ปัจจุบัน, **ปัจจุบัน** (ไพ่ที่ 2: <span class="font-bold">${pickedCards[1].data.name_th}</span>) คือสิ่งที่คุณกำลังเผชิญหน้าและมีอำนาจในการตัดสินใจสูงสุด, และ **อนาคต** (ไพ่ที่ 3: <span class="font-bold">${pickedCards[2].data.name_th}</span>) คือแนวโน้มที่จะเกิดขึ้นหากคุณดำเนินการไปในทิศทางปัจจุบัน 
+                    จงใช้ความหมายเหล่านี้เพื่อเป็นแนวทางในการตัดสินใจ มิใช่การกำหนดชะตาชีวิตของคุณ
+                </p>
+            `;
+
+            await new Promise(resolve => setTimeout(resolve, 500)); // Simulate loading time
+
+            hideLoading();
+            document.getElementById('prediction-content').innerHTML = predictionText;
+        }
+
+    </script>
+</body>
+</html>
